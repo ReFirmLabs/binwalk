@@ -23,3 +23,5 @@ mod magic;
 pub mod signatures;
 pub mod structures;
 pub use binwalk::{AnalysisResults, Binwalk, BinwalkError};
+#[cfg(feature = "python")]
+pub mod python;
