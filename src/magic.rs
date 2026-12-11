@@ -1240,6 +1240,18 @@ pub fn patterns() -> Vec<signatures::common::Signature> {
             description: signatures::obmd::DESCRIPTION.to_string(),
             extractor: Some(extractors::obmd::obmd_extractor()),
         },
+        // IEEE 1275 FCode
+        signatures::common::Signature {
+            name: "fcode".to_string(),
+            // Two byte magic, only match at the start of a file
+            short: true,
+            magic_offset: 0,
+            always_display: false,
+            magic: signatures::fcode::fcode_magic(),
+            parser: signatures::fcode::fcode_parser,
+            description: signatures::fcode::DESCRIPTION.to_string(),
+            extractor: None,
+        },
         // Sun LZW (COMP) compressed data
         signatures::common::Signature {
             name: "sunlzw".to_string(),

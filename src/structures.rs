@@ -123,6 +123,7 @@ pub mod efigpt;
 pub mod elf;
 pub mod ext;
 pub mod fat;
+pub mod fcode;
 pub mod gif;
 pub mod gzip;
 pub mod iso9660;
