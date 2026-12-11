@@ -169,6 +169,7 @@ pub mod lzop;
 pub mod matter_ota;
 pub mod mbr;
 pub mod mh01;
+pub mod obmd;
 pub mod pcap;
 pub mod pem;
 pub mod png;

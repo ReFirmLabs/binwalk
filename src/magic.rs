@@ -1229,6 +1229,17 @@ pub fn patterns() -> Vec<signatures::common::Signature> {
             description: signatures::hashes::MD5_DESCRIPTION.to_string(),
             extractor: None,
         },
+        // OpenBoot OBMD dropin container
+        signatures::common::Signature {
+            name: "obmd".to_string(),
+            short: false,
+            magic_offset: 0,
+            always_display: false,
+            magic: signatures::obmd::obmd_magic(),
+            parser: signatures::obmd::obmd_parser,
+            description: signatures::obmd::DESCRIPTION.to_string(),
+            extractor: Some(extractors::obmd::obmd_extractor()),
+        },
         // Sun LZW (COMP) compressed data
         signatures::common::Signature {
             name: "sunlzw".to_string(),

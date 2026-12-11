@@ -291,7 +291,7 @@ pub fn extract_sun_comp(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::collections::HashMap;
 
