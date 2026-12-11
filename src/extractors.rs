@@ -178,6 +178,7 @@ pub mod romfs;
 pub mod sevenzip;
 pub mod squashfs;
 pub mod srec;
+pub mod sunlzw;
 pub mod svg;
 pub mod swapped;
 pub mod tarball;
