@@ -1229,6 +1229,17 @@ pub fn patterns() -> Vec<signatures::common::Signature> {
             description: signatures::hashes::MD5_DESCRIPTION.to_string(),
             extractor: None,
         },
+        // Sun LZW (COMP) compressed data
+        signatures::common::Signature {
+            name: "sunlzw".to_string(),
+            short: false,
+            magic_offset: 0,
+            always_display: false,
+            magic: signatures::sunlzw::sun_comp_magic(),
+            parser: signatures::sunlzw::sun_comp_parser,
+            description: signatures::sunlzw::DESCRIPTION.to_string(),
+            extractor: Some(extractors::sunlzw::sun_comp_extractor()),
+        },
     ];
 
     binary_signatures

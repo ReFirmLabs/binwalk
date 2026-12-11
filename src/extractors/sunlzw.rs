@@ -14,6 +14,9 @@
 //! The code width grows by one bit as soon as the next free dictionary code no longer fits in the current
 //! width; once the dictionary is full, it is not modified again until a CLEAR code is received.
 
+use crate::extractors::common::{Chroot, ExtractionResult, Extractor, ExtractorType};
+use crate::structures::sunlzw::parse_sun_comp_header;
+
 /// Sun LZW magic bytes
 pub const SUNLZW_MAGIC: &[u8] = b"\x1F\x9E";
 
@@ -191,6 +194,100 @@ pub fn sunlzw_decompress(
     output.size = SUNLZW_HEADER_SIZE + bit_offset.div_ceil(8);
 
     Ok(output)
+}
+
+/// Largest decompressed size accepted from a COMP header; bounds memory use for crafted headers
+pub const MAX_COMP_DECOMPRESSED_SIZE: usize = 256 * 1024 * 1024;
+
+/// Defines the internal extractor function for Sun COMP / LZW compressed data
+///
+/// ```
+/// use std::io::ErrorKind;
+/// use std::process::Command;
+/// use binwalk::extractors::common::ExtractorType;
+/// use binwalk::extractors::sunlzw::sun_comp_extractor;
+///
+/// match sun_comp_extractor().utility {
+///     ExtractorType::None => panic!("Invalid extractor type of None"),
+///     ExtractorType::Internal(func) => println!("Internal extractor OK: {:?}", func),
+///     ExtractorType::External(cmd) => {
+///         if let Err(e) = Command::new(&cmd).output() {
+///             if e.kind() == ErrorKind::NotFound {
+///                 panic!("External extractor '{}' not found", cmd);
+///             } else {
+///                 panic!("Failed to execute external extractor '{}': {}", cmd, e);
+///             }
+///         }
+///     }
+/// }
+/// ```
+pub fn sun_comp_extractor() -> Extractor {
+    Extractor {
+        utility: ExtractorType::Internal(extract_sun_comp),
+        ..Default::default()
+    }
+}
+
+/// Result of decompressing COMP data
+#[derive(Debug, Default, Clone)]
+pub struct SunCompOutput {
+    /// The decompressed data
+    pub data: Vec<u8>,
+    /// Size of the COMP data, including the 16-byte COMP header
+    pub size: usize,
+}
+
+/// Decompresses COMP data (a COMP header followed by a Sun LZW stream).
+///
+/// Succeeds only if the stream decompresses to exactly the size declared in the COMP header.
+pub fn sun_comp_decompress(comp_data: &[u8]) -> Result<SunCompOutput, SunLZWError> {
+    let comp_header = parse_sun_comp_header(comp_data).map_err(|_| SunLZWError)?;
+
+    if comp_header.decompressed_size > MAX_COMP_DECOMPRESSED_SIZE {
+        return Err(SunLZWError);
+    }
+
+    let lzw_data = comp_data
+        .get(comp_header.header_size..comp_header.compressed_size)
+        .ok_or(SunLZWError)?;
+
+    let lzw_output = sunlzw_decompress(lzw_data, comp_header.decompressed_size)?;
+
+    if lzw_output.data.len() != comp_header.decompressed_size {
+        return Err(SunLZWError);
+    }
+
+    Ok(SunCompOutput {
+        data: lzw_output.data,
+        size: comp_header.compressed_size,
+    })
+}
+
+/// Internal extractor for Sun COMP / LZW compressed data
+pub fn extract_sun_comp(
+    file_data: &[u8],
+    offset: usize,
+    output_directory: Option<&str>,
+) -> ExtractionResult {
+    const OUTPUT_FILE_NAME: &str = "decompressed.bin";
+
+    let mut result = ExtractionResult {
+        ..Default::default()
+    };
+
+    if let Some(comp_data) = file_data.get(offset..)
+        && let Ok(comp_output) = sun_comp_decompress(comp_data)
+    {
+        result.size = Some(comp_output.size);
+        result.success = true;
+
+        if output_directory.is_some() {
+            let chroot = Chroot::new(output_directory);
+            result.success = chroot.create_file(OUTPUT_FILE_NAME, &comp_output.data);
+        }
+    }
+
+    result
 }
 
 #[cfg(test)]
@@ -398,6 +495,59 @@ mod tests {
 
         // Code past the next free code: 'A', then 300
         assert!(sunlzw_decompress(b"\x1F\x9E\x0E\x41\x58\x02", 1024).is_err());
+    }
+
+    /// Wraps a Sun LZW stream in a COMP header
+    pub fn sun_comp_compress(data: &[u8]) -> Vec<u8> {
+        let stream = sunlzw_compress(data, 14, false);
+        let mut comp = Vec::new();
+        comp.extend_from_slice(b"COMP");
+        comp.extend_from_slice(&((stream.len() + 16) as u32).to_be_bytes());
+        comp.extend_from_slice(b"COMP");
+        comp.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        comp.extend_from_slice(&stream);
+        comp
+    }
+
+    #[test]
+    fn comp_decompress() {
+        let data = test_data(5000);
+        let comp = sun_comp_compress(&data);
+        let output = sun_comp_decompress(&comp).unwrap();
+        assert_eq!(output.data, data);
+        assert_eq!(output.size, comp.len());
+
+        // Trailing data is not included in the reported size
+        let mut padded = comp.clone();
+        padded.extend_from_slice(b"\x01\x01OBMD");
+        let output = sun_comp_decompress(&padded).unwrap();
+        assert_eq!(output.size, comp.len());
+
+        let result = extract_sun_comp(&padded, 0, None);
+        assert!(result.success);
+        assert_eq!(result.size, Some(comp.len()));
+    }
+
+    #[test]
+    fn comp_decompress_rejects_size_mismatch() {
+        let data = test_data(5000);
+        let comp = sun_comp_compress(&data);
+
+        // Declared decompressed size too large, then too small
+        for size in [data.len() + 1, data.len() - 1] {
+            let mut bad = comp.clone();
+            bad[12..16].copy_from_slice(&(size as u32).to_be_bytes());
+            assert!(sun_comp_decompress(&bad).is_err());
+        }
+
+        // Truncated compressed data
+        assert!(sun_comp_decompress(&comp[..comp.len() - 1]).is_err());
+
+        // Second magic missing
+        let mut bad = comp.clone();
+        bad[8] = b'X';
+        assert!(sun_comp_decompress(&bad).is_err());
+        assert!(!extract_sun_comp(&bad, 0, None).success);
     }
 
     #[test]
