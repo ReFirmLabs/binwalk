@@ -220,9 +220,5 @@ pub fn is_offset_safe(
     }
 
     // Ensure that the next file offset is within the bounds of available file data
-    if next_offset >= available_data {
-        return false;
-    }
-
-    true
+    next_offset < available_data
 }
