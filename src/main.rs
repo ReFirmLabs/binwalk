@@ -47,6 +47,7 @@ fn main() -> ExitCode {
 
     // Statistics variables; keeps track of analyzed file count and total analysis run time
     let mut file_count: usize = 0;
+    let mut read_error_count: usize = 0;
     let run_time = time::Instant::now();
     let mut last_progress_interval = time::Instant::now();
 
@@ -193,7 +194,16 @@ fn main() -> ExitCode {
         }
 
         // Get response from a worker thread, if any
-        if let Ok(results) = worker_rx.try_recv() {
+        if let Ok(worker_result) = worker_rx.try_recv() {
+            let results = match worker_result {
+                Ok(results) => results,
+                Err(e) => {
+                    error!("{e}");
+                    read_error_count += 1;
+                    continue;
+                }
+            };
+
             // Keep a tally of how many files have been analyzed
             file_count += 1;
 
@@ -240,6 +250,13 @@ fn main() -> ExitCode {
         );
     }
 
+    let exit_code = if read_error_count > 0 {
+        error!("Failed to read {read_error_count} file(s)");
+        ExitCode::FAILURE
+    } else {
+        ExitCode::SUCCESS
+    };
+
     // All done, show some basic statistics
     display::print_stats(
         cliargs.quiet,
@@ -249,7 +266,7 @@ fn main() -> ExitCode {
         binwalker.pattern_count,
     );
 
-    ExitCode::SUCCESS
+    exit_code
 }
 
 /// Returns true if the specified results should be displayed to screen
@@ -283,14 +300,14 @@ fn spawn_worker(
     stdin: bool,
     do_extraction: bool,
     do_carve: bool,
-    worker_tx: mpsc::Sender<AnalysisResults>,
+    worker_tx: mpsc::Sender<Result<AnalysisResults, String>>,
 ) {
     pool.execute(move || {
         // Read in file data
         let file_data = match common::read_input(&target_file, stdin) {
-            Err(_) => {
-                error!("Failed to read {target_file} data");
-                b"".to_vec()
+            Err(e) => {
+                let _ = worker_tx.send(Err(format!("Failed to read {target_file} data: {e}")));
+                return;
             }
             Ok(data) => data,
         };
@@ -305,7 +322,7 @@ fn spawn_worker(
         }
 
         // Report file results back to main thread
-        if let Err(e) = worker_tx.send(results) {
+        if let Err(e) = worker_tx.send(Ok(results)) {
             panic!(
                 "Worker thread for {target_file} failed to send results back to main thread: {e}"
             );

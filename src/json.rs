@@ -35,7 +35,9 @@ impl JsonLogger {
     }
 
     pub fn close(&self) {
-        self.write_json(JSON_LIST_END);
+        if self.json_file_initialized {
+            self.write_json(JSON_LIST_END);
+        }
     }
 
     pub fn log(&mut self, results: JSONType) {

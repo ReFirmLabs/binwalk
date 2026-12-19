@@ -67,7 +67,9 @@ pub fn run_binwalk(signature_filter: &str, file_name: &str) -> AnalysisResults {
     .expect("Binwalk initialization failed");
 
     // Run analysis
-    let results = binwalker.analyze(&binwalker.base_target_file, true);
+    let results = binwalker
+        .analyze(&binwalker.base_target_file, true)
+        .expect("Failed to analyze target file");
 
     // Clean up the output directory
     let _ = std::fs::remove_dir_all(output_directory);
