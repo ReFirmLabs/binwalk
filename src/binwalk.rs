@@ -775,7 +775,7 @@ impl Binwalk {
     ///                                    None,
     ///                                    false)?;
     ///
-    /// let analysis_results = binwalker.analyze(&binwalker.base_target_file, true);
+    /// let analysis_results = binwalker.analyze(&binwalker.base_target_file, true)?;
     ///
     /// assert_eq!(analysis_results.file_map.len(), 1);
     /// assert_eq!(analysis_results.extractions.len(),  1);
@@ -789,18 +789,18 @@ impl Binwalk {
     /// # } _doctest_main_src_binwalk_rs_745_0(); }
     /// ```
     #[allow(dead_code)]
-    pub fn analyze(&self, target_file: impl Into<String>, do_extraction: bool) -> AnalysisResults {
+    pub fn analyze(
+        &self,
+        target_file: impl Into<String>,
+        do_extraction: bool,
+    ) -> Result<AnalysisResults, BinwalkError> {
         let file_path = target_file.into();
 
-        let file_data = match read_file(&file_path) {
-            Err(_) => {
-                error!("Failed to read data from {file_path}");
-                b"".to_vec()
-            }
-            Ok(data) => data,
-        };
+        let file_data = read_file(&file_path).map_err(|e| {
+            BinwalkError::new(&format!("Failed to read data from {file_path}: {e}"))
+        })?;
 
-        self.analyze_buf(&file_data, &file_path, do_extraction)
+        Ok(self.analyze_buf(&file_data, &file_path, do_extraction))
     }
 }
 
