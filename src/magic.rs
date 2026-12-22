@@ -1229,6 +1229,40 @@ pub fn patterns() -> Vec<signatures::common::Signature> {
             description: signatures::hashes::MD5_DESCRIPTION.to_string(),
             extractor: None,
         },
+        // OpenBoot OBMD dropin container
+        signatures::common::Signature {
+            name: "obmd".to_string(),
+            short: false,
+            magic_offset: 0,
+            always_display: false,
+            magic: signatures::obmd::obmd_magic(),
+            parser: signatures::obmd::obmd_parser,
+            description: signatures::obmd::DESCRIPTION.to_string(),
+            extractor: Some(extractors::obmd::obmd_extractor()),
+        },
+        // IEEE 1275 FCode
+        signatures::common::Signature {
+            name: "fcode".to_string(),
+            // Two byte magic, only match at the start of a file
+            short: true,
+            magic_offset: 0,
+            always_display: false,
+            magic: signatures::fcode::fcode_magic(),
+            parser: signatures::fcode::fcode_parser,
+            description: signatures::fcode::DESCRIPTION.to_string(),
+            extractor: None,
+        },
+        // Sun LZW (COMP) compressed data
+        signatures::common::Signature {
+            name: "sunlzw".to_string(),
+            short: false,
+            magic_offset: 0,
+            always_display: false,
+            magic: signatures::sunlzw::sun_comp_magic(),
+            parser: signatures::sunlzw::sun_comp_parser,
+            description: signatures::sunlzw::DESCRIPTION.to_string(),
+            extractor: Some(extractors::sunlzw::sun_comp_extractor()),
+        },
     ];
 
     binary_signatures
