@@ -38,7 +38,10 @@ fn center_text(text: &str) -> String {
     let mut padding_width: i32;
     let mut centered_string: String = "".to_string();
 
-    match ((terminal_width() / 2) - (text.len() / 2)).try_into() {
+    match (terminal_width() / 2)
+        .saturating_sub(text.len() / 2)
+        .try_into()
+    {
         Err(_e) => padding_width = 0,
         Ok(value) => padding_width = value,
     }
@@ -60,7 +63,7 @@ fn pad_to_length(text: &str, len: usize) -> String {
     let mut pad_size: i32;
     let mut padded_string = String::from(text);
 
-    match (len - text.len()).try_into() {
+    match len.saturating_sub(text.len()).try_into() {
         Err(_e) => pad_size = 0,
         Ok(value) => pad_size = value,
     }
@@ -79,7 +82,7 @@ fn pad_to_length(text: &str, len: usize) -> String {
 fn line_wrap(text: &str, prefix_size: usize) -> String {
     let mut this_line = "".to_string();
     let mut formatted_string = "".to_string();
-    let max_line_size: usize = terminal_width() - prefix_size;
+    let max_line_size: usize = terminal_width().saturating_sub(prefix_size);
 
     for word in text.split_whitespace() {
         if (this_line.len() + word.len()) < max_line_size {
@@ -396,5 +399,19 @@ pub fn print_plain(quiet: bool, msg: &str) {
 pub fn println_plain(quiet: bool, msg: &str) {
     if !quiet {
         println!("{msg}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_wider_than_the_space_does_not_panic() {
+        let long_text = "a".repeat(100_000);
+
+        assert_eq!(center_text(&long_text), long_text);
+        assert_eq!(pad_to_length("abc", 1), "abc");
+        assert_eq!(line_wrap("abc", 100_000).trim(), "abc");
     }
 }
