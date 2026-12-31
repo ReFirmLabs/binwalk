@@ -27,9 +27,6 @@ fn main() -> ExitCode {
     // Only use one thread if unable to auto-detect available core info
     const DEFAULT_WORKER_COUNT: usize = 1;
 
-    // Number of seconds to wait before printing debug progress info
-    const PROGRESS_INTERVAL: u64 = 30;
-
     // If this env var is set during extraction, the Binwalk.base_target_file symlink will
     // be deleted at the end of extraction.
     const BINWALK_RM_SYMLINK: &str = "BINWALK_RM_EXTRACTION_SYMLINK";
@@ -46,9 +43,7 @@ fn main() -> ExitCode {
     let mut target_files = VecDeque::new();
 
     // Statistics variables; keeps track of analyzed file count and total analysis run time
-    let mut file_count: usize = 0;
     let run_time = time::Instant::now();
-    let mut last_progress_interval = time::Instant::now();
 
     // Initialize logging
     env_logger::init();
@@ -151,67 +146,42 @@ fn main() -> ExitCode {
     // Queue the initial file path
     target_files.insert(target_files.len(), binwalker.base_target_file.clone());
 
-    /*
-     * Main loop.
-     * Loop until all pending thread jobs are complete and there are no more files in the queue.
-     */
-    while !target_files.is_empty() || workers.active_count() > 0 {
-        // If there are files waiting to be analyzed and there is at least one free thread in the pool
-        if !target_files.is_empty() && workers.active_count() < workers.max_count() {
-            // Get the next file path from the target_files queue
-            let target_file = target_files
-                .pop_front()
-                .expect("Failed to retrieve next file from the queue");
-
-            // Spawn a new worker for the new file
+    let mut loop_state = AnalysisLoopState {
+        file_count: 0,
+        json_logger,
+    };
+    run_worker_loop(
+        &workers,
+        &mut target_files,
+        &worker_rx,
+        &mut loop_state,
+        |state, target_file| {
             spawn_worker(
                 &workers,
                 binwalker.clone(),
                 target_file,
-                cliargs.stdin && file_count == 0,
+                cliargs.stdin && state.file_count == 0,
                 cliargs.extract,
                 cliargs.carve,
                 worker_tx.clone(),
             );
-        }
+        },
+        |state, results, target_files| {
+            state.file_count += 1;
 
-        // Don't spin CPU cycles if there is no backlog of files to analyze
-        if target_files.is_empty() {
-            let sleep_time = time::Duration::from_millis(1);
-            thread::sleep(sleep_time);
-        }
+            state
+                .json_logger
+                .log(json::JSONType::Analysis(results.clone()));
 
-        // Some debug info on analysis progress
-        if last_progress_interval.elapsed().as_secs() >= PROGRESS_INTERVAL {
-            info!(
-                "Status: active worker threads: {}/{}, files waiting in queue: {}",
-                workers.active_count(),
-                workers.max_count(),
-                target_files.len()
-            );
-            last_progress_interval = time::Instant::now();
-        }
-
-        // Get response from a worker thread, if any
-        if let Ok(results) = worker_rx.try_recv() {
-            // Keep a tally of how many files have been analyzed
-            file_count += 1;
-
-            // Log analysis results to JSON file
-            json_logger.log(json::JSONType::Analysis(results.clone()));
-
-            // Nothing found? Nothing else to do for this file.
             if results.file_map.is_empty() {
                 debug!("Found no results for file {}", results.file_path);
-                continue;
+                return;
             }
 
-            // Print analysis results to screen
-            if should_display(&results, file_count, cliargs.verbose) {
+            if should_display(&results, state.file_count, cliargs.verbose) {
                 display::print_analysis_results(cliargs.quiet, cliargs.extract, &results);
             }
 
-            // If running recursively, add extraction results to list of files to analyze
             if cliargs.matryoshka {
                 for (_signature_id, extraction_result) in results.extractions.into_iter() {
                     if !extraction_result.do_not_recurse {
@@ -224,8 +194,10 @@ fn main() -> ExitCode {
                     }
                 }
             }
-        }
-    }
+        },
+    );
+    let file_count = loop_state.file_count;
+    let json_logger = loop_state.json_logger;
 
     json_logger.close();
 
@@ -240,6 +212,11 @@ fn main() -> ExitCode {
         );
     }
 
+    if file_count == 0 {
+        error!("No target files were analyzed");
+        return ExitCode::FAILURE;
+    }
+
     // All done, show some basic statistics
     display::print_stats(
         cliargs.quiet,
@@ -250,6 +227,59 @@ fn main() -> ExitCode {
     );
 
     ExitCode::SUCCESS
+}
+
+struct AnalysisLoopState {
+    file_count: usize,
+    json_logger: json::JsonLogger,
+}
+
+fn run_worker_loop<S, W, R>(
+    workers: &ThreadPool,
+    target_files: &mut VecDeque<String>,
+    worker_rx: &mpsc::Receiver<AnalysisResults>,
+    state: &mut S,
+    mut spawn: W,
+    mut on_result: R,
+) where
+    W: FnMut(&mut S, String),
+    R: FnMut(&mut S, AnalysisResults, &mut VecDeque<String>),
+{
+    const PROGRESS_INTERVAL: u64 = 30;
+
+    let mut pending_jobs: usize = 0;
+    let mut last_progress_interval = time::Instant::now();
+
+    while !target_files.is_empty() || pending_jobs > 0 {
+        if !target_files.is_empty()
+            && workers.active_count() + workers.queued_count() < workers.max_count()
+        {
+            let target_file = target_files
+                .pop_front()
+                .expect("Failed to retrieve next file from the queue");
+            spawn(state, target_file);
+            pending_jobs += 1;
+        }
+
+        if target_files.is_empty() {
+            thread::sleep(time::Duration::from_millis(1));
+        }
+
+        if last_progress_interval.elapsed().as_secs() >= PROGRESS_INTERVAL {
+            info!(
+                "Status: active worker threads: {}/{}, files waiting in queue: {}",
+                workers.active_count(),
+                workers.max_count(),
+                target_files.len()
+            );
+            last_progress_interval = time::Instant::now();
+        }
+
+        while let Ok(results) = worker_rx.try_recv() {
+            pending_jobs -= 1;
+            on_result(state, results, target_files);
+        }
+    }
 }
 
 /// Returns true if the specified results should be displayed to screen
@@ -395,4 +425,40 @@ fn carve_file_data_to_disk(
     }
 
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn worker_loop_processes_results_from_finished_jobs() {
+        let workers = ThreadPool::new(1);
+        let (worker_tx, worker_rx) = mpsc::channel();
+        let mut target_files = VecDeque::from(["first".to_string()]);
+        let mut processed = Vec::new();
+
+        run_worker_loop(
+            &workers,
+            &mut target_files,
+            &worker_rx,
+            &mut processed,
+            |_, target_file: String| {
+                let results = AnalysisResults {
+                    file_path: target_file,
+                    ..Default::default()
+                };
+                worker_tx.send(results).unwrap();
+            },
+            |processed: &mut Vec<String>, results, target_files| {
+                processed.push(results.file_path.clone());
+                if results.file_path == "first" {
+                    target_files.push_back("nested".to_string());
+                }
+            },
+        );
+
+        assert_eq!(processed, vec!["first", "nested"]);
+        assert!(target_files.is_empty());
+    }
 }
