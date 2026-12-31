@@ -130,8 +130,7 @@ fn tarball_entry_size(tarball_entry_data: &[u8]) -> Result<usize, SignatureError
         let reported_entry_size: usize = tarball_octal(entry_size_string);
 
         // The actual size of this entry will be the data size, rounded up to the nearest block size, PLUS one block for the entry header
-        let block_count: usize =
-            1 + (reported_entry_size as f32 / TARBALL_BLOCK_SIZE as f32).ceil() as usize;
+        let block_count: usize = 1 + reported_entry_size.div_ceil(TARBALL_BLOCK_SIZE);
 
         // Total size is the total number of blocks times the block size
         return Ok(block_count * TARBALL_BLOCK_SIZE);
@@ -155,4 +154,25 @@ fn tarball_octal(octal_string: &[u8]) -> usize {
     }
 
     num
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn entry_size_is_exact_above_f32_precision() {
+        let mut header = [0u8; TARBALL_BLOCK_SIZE];
+        // 16 MiB + 1 byte, in octal
+        header[TARBALL_SIZE_OFFSET..TARBALL_SIZE_OFFSET + TARBALL_SIZE_LEN]
+            .copy_from_slice(b"00100000001");
+        header[TARBALL_MAGIC_OFFSET..TARBALL_MAGIC_OFFSET + TARBALL_MAGIC_SIZE]
+            .copy_from_slice(TARBALL_UNIVERSAL_MAGIC);
+
+        // One header block plus 32769 data blocks
+        assert_eq!(
+            tarball_entry_size(&header).unwrap(),
+            32770 * TARBALL_BLOCK_SIZE
+        );
+    }
 }
